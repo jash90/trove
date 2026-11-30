@@ -162,7 +162,11 @@ w całości na nowy katalog. Wiersze nigdy nie znikają w trakcie odświeżania,
 a świeżo zainstalowana aplikacja pojawia się w palecie, która jest już otwarta.
 Skan obejmuje `/Applications`, `/System/Applications`, `~/Applications`,
 `/System/Library/CoreServices` oraz `/Applications/Setapp`, jeśli istnieje —
-dwa poziomy katalogów w głąb, więc `/Applications/Utilities` też się liczy.
+foldery użytkownika (`/Applications`, `~/Applications`, Setapp) są
+przeszukiwane trzy poziomy w głąb, więc drzewa producentów, takie jak
+`Canon Utilities/IJ Scan Utility/…`, też są znajdowane; katalogi `/System`
+zostają przy dwóch poziomach, co nadal obejmuje `Utilities`. Ukryte foldery
+i zamknięte pakiety (`.framework`, `.plugin`, …) nie są przeszukiwane.
 Pakiety oznaczające się jako `LSBackgroundOnly` (w formie logicznej lub
 tekstowej, obie występują w plistach) są pomijane wszędzie: demon bez żadnego
 interfejsu nie jest aplikacją, którą ktoś uruchamia po nazwie. Agenci paska

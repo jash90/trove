@@ -34,10 +34,40 @@ pub const MAX_APP_NAME_BYTES: usize = 256;
 /// skipped at scan time and refused at launch time.
 pub const MAX_APP_PATH_BYTES: usize = 1_024;
 
-/// How deep the scanner descends below each root. One level below the root
-/// exists for `/Applications/Utilities` and its system twin; two would only
-/// wade into vendor folder trees nobody launches from.
+/// How deep the scanner descends below a system root. One level below the
+/// root exists for `/System/Applications/Utilities`; going further into
+/// `/System/Library/CoreServices` only finds helpers nobody launches by name.
 pub const SCAN_DEPTH: usize = 2;
+
+/// How deep the scanner descends below a user root. Vendors install whole
+/// folder trees into `/Applications`: Canon puts its tools at
+/// `/Applications/Canon Utilities/IJ Scan Utility/Canon IJ Scan Utility Lite.app`,
+/// two plain folders below the root, and Spotlight lists them. Three levels
+/// (two folders plus the bundle) reach those trees; a fourth would start
+/// listing vendor helpers such as Adobe Creative Cloud's component agents.
+pub const USER_SCAN_DEPTH: usize = 3;
+
+/// Upper bound on plain directories read below a single root. Deeper walks
+/// in user folders must stay bounded even when someone keeps a large tree of
+/// non-application files in `~/Applications`; past the budget the root
+/// simply contributes what it found so far.
+pub const MAX_SCAN_DIRECTORIES_PER_ROOT: usize = 10_000;
+
+/// Directory suffixes that mark sealed packages or bundle internals. The
+/// walk never descends into them: nothing inside a framework or plug-in is a
+/// separately launchable application.
+const SEALED_DIRECTORY_SUFFIXES: &[&str] = &[
+    ".app",
+    ".appex",
+    ".bundle",
+    ".framework",
+    ".kext",
+    ".plugin",
+    ".xpc",
+    ".prefPane",
+    ".qlgenerator",
+    ".mdimporter",
+];
 
 /// Upper bound on an `Info.plist` worth reading. Real ones sit in kilobytes;
 /// a "plist" past this is a payload wearing metadata's name, and the crate
@@ -99,6 +129,9 @@ pub struct ScanRoot {
     pub path: PathBuf,
     /// Whether `LSUIElement` bundles under this root are listed.
     pub list_menu_bar_agents: bool,
+    /// How many levels below the root the walk reads; the root's own
+    /// entries are level 1.
+    pub max_depth: usize,
 }
 
 impl ScanRoot {
@@ -108,6 +141,7 @@ impl ScanRoot {
         Self {
             path: path.into(),
             list_menu_bar_agents: true,
+            max_depth: USER_SCAN_DEPTH,
         }
     }
 
@@ -117,6 +151,7 @@ impl ScanRoot {
         Self {
             path: path.into(),
             list_menu_bar_agents: false,
+            max_depth: SCAN_DEPTH,
         }
     }
 }
@@ -176,13 +211,13 @@ pub fn scan_applications(roots: &[ScanRoot]) -> Vec<AppBundle> {
         // An unreadable root is a fact about the filesystem, not a reason
         // to give up on the rest of the catalog.
         if let Ok(canonical_root) = fs::canonicalize(&root.path) {
-            scan_directory(
-                &canonical_root,
-                &canonical_root,
-                0,
-                root.list_menu_bar_agents,
-                &mut by_path,
-            );
+            let mut walk = Walk {
+                root: &canonical_root,
+                max_depth: root.max_depth,
+                list_menu_bar_agents: root.list_menu_bar_agents,
+                directories_left: MAX_SCAN_DIRECTORIES_PER_ROOT,
+            };
+            walk.scan_directory(&canonical_root, 0, &mut by_path);
         }
     }
 
@@ -196,49 +231,78 @@ pub fn scan_applications(roots: &[ScanRoot]) -> Vec<AppBundle> {
     catalog
 }
 
-/// Reads one directory of a root. `depth` counts levels below the root, so
-/// the root's own entries are at depth 1 — [`SCAN_DEPTH`] of 2 therefore
-/// covers `/Applications/Utilities/Terminal.app` and stops there.
-fn scan_directory(
-    root: &Path,
-    directory: &Path,
-    depth: usize,
+/// The state of one root's walk: its policy and the directory budget left.
+struct Walk<'a> {
+    root: &'a Path,
+    max_depth: usize,
     list_menu_bar_agents: bool,
-    by_path: &mut BTreeMap<PathBuf, AppBundle>,
-) {
-    if depth >= SCAN_DEPTH {
-        return;
-    }
-    let entries = match fs::read_dir(directory) {
-        Ok(entries) => entries,
-        // An unreadable directory is a fact about the filesystem, not a
-        // reason to give up on the rest of the catalog.
-        Err(_) => return,
-    };
-    for entry in entries.flatten() {
-        // Non-UTF-8 names cannot cross the bridge; skipping the bundle is
-        // honest, mangling the name is not.
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
+    directories_left: usize,
+}
+
+impl Walk<'_> {
+    /// Reads one directory of a root. `depth` counts levels below the root,
+    /// so the root's own entries are at depth 1 — a `max_depth` of 2 covers
+    /// `/Applications/Utilities/Terminal.app` and stops there.
+    fn scan_directory(
+        &mut self,
+        directory: &Path,
+        depth: usize,
+        by_path: &mut BTreeMap<PathBuf, AppBundle>,
+    ) {
+        if depth >= self.max_depth || self.directories_left == 0 {
+            return;
+        }
+        self.directories_left -= 1;
+        let entries = match fs::read_dir(directory) {
+            Ok(entries) => entries,
+            // An unreadable directory is a fact about the filesystem, not a
+            // reason to give up on the rest of the catalog.
+            Err(_) => return,
         };
-        let path = directory.join(&name);
-        // `file_type` does not follow symlinks, and bundle aliases are
-        // symlinks by nature — dirness for a bundle is decided on its
-        // canonical target inside `read_bundle`, not here. Plain folders are
-        // only recursed when they really are folders, so a directory symlink
-        // cannot loop the walk.
-        let is_directory = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
-        if name.ends_with(".app") {
-            if let Some(bundle) = read_bundle(root, &path, &name, list_menu_bar_agents) {
-                by_path.insert(PathBuf::from(&bundle.path), bundle);
+        // Sorted so the directory budget, when it runs out, cuts the same
+        // entries on every scan instead of whatever order the filesystem
+        // happened to return.
+        let mut names: Vec<(String, bool)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                // Non-UTF-8 names cannot cross the bridge; skipping the
+                // bundle is honest, mangling the name is not.
+                let name = entry.file_name().to_str()?.to_owned();
+                // `file_type` does not follow symlinks, and bundle aliases
+                // are symlinks by nature — dirness for a bundle is decided on
+                // its canonical target inside `read_bundle`, not here. Plain
+                // folders are only recursed when they really are folders, so
+                // a directory symlink cannot loop the walk.
+                let is_directory = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+                Some((name, is_directory))
+            })
+            .collect();
+        names.sort();
+        for (name, is_directory) in names {
+            let path = directory.join(&name);
+            if name.ends_with(".app") {
+                if let Some(bundle) =
+                    read_bundle(self.root, &path, &name, self.list_menu_bar_agents)
+                {
+                    by_path.insert(PathBuf::from(&bundle.path), bundle);
+                }
+                // Either way, a bundle is sealed: never descend into it.
+                continue;
             }
-            // Either way, a bundle is sealed: never descend into it.
-            continue;
-        }
-        if is_directory {
-            scan_directory(root, &path, depth + 1, list_menu_bar_agents, by_path);
+            if is_directory && is_walkable_folder(&name) {
+                self.scan_directory(&path, depth + 1, by_path);
+            }
         }
     }
+}
+
+/// Whether a plain folder may hold launchable bundles. Hidden folders and
+/// sealed packages (frameworks, plug-ins, extensions) never do.
+fn is_walkable_folder(name: &str) -> bool {
+    !name.starts_with('.')
+        && !SEALED_DIRECTORY_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
 }
 
 /// Turns one `*.app` directory into a catalog entry, or `None` when it should

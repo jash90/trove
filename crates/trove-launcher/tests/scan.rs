@@ -255,9 +255,20 @@ fn scan_recurses_into_utility_folders_but_not_into_bundles() {
             ..AppSpec::default()
         },
     );
-    // Two plain directories down plus the bundle: past the depth cap.
+    // Two plain directories down plus the bundle — the Canon layout
+    // (`Canon Utilities/IJ Scan Utility/*.app`): past a system root's cap,
+    // inside a user root's.
     make_app(
         &root.path().join("Deep").join("Deeper"),
+        &AppSpec {
+            dir_name: "VendorDeep.app",
+            bundle_name: Some("Vendor Deep"),
+            ..AppSpec::default()
+        },
+    );
+    // Three plain directories down: past every root's cap.
+    make_app(
+        &root.path().join("Deep").join("Deeper").join("Deepest"),
         &AppSpec {
             dir_name: "TooDeep.app",
             bundle_name: Some("Too Deep"),
@@ -266,13 +277,68 @@ fn scan_recurses_into_utility_folders_but_not_into_bundles() {
     );
 
     let catalog = scan_applications(&plain_roots(&[root.path().to_path_buf()]));
-
     let names: Vec<&str> = catalog.iter().map(|app| app.name.as_str()).collect();
-    assert!(names.contains(&"Nested"));
-    assert!(names.contains(&"Outer"));
+    assert_eq!(names, vec!["Nested", "Outer"]);
+
+    let catalog = scan_applications(&[ScanRoot::user(root.path())]);
+    let names: Vec<&str> = catalog.iter().map(|app| app.name.as_str()).collect();
+    assert_eq!(names, vec!["Nested", "Outer", "Vendor Deep"]);
     assert!(!names.contains(&"Stowaway"));
     assert!(!names.contains(&"Too Deep"));
-    assert_eq!(catalog.len(), 2);
+}
+
+#[test]
+fn user_roots_reach_vendor_folder_trees() {
+    let root = TempDir::new().unwrap();
+    // Canon's layout: two plain folders between the root and the bundle.
+    make_app(
+        &root.path().join("Canon Utilities").join("IJ Scan Utility"),
+        &AppSpec {
+            dir_name: "Canon IJ Scan Utility Lite.app",
+            bundle_name: Some("Canon IJ Scan Utility Lite"),
+            bundle_id: Some("jp.co.canon.ij.scanutility.lite"),
+            ..AppSpec::default()
+        },
+    );
+    make_app(
+        &root.path().join("A").join("B").join("C"),
+        &AppSpec {
+            dir_name: "FourDown.app",
+            bundle_name: Some("Four Down"),
+            ..AppSpec::default()
+        },
+    );
+    // Sealed packages and hidden folders are never walked.
+    make_app(
+        &root.path().join("Vendor").join("Kit.framework"),
+        &AppSpec {
+            dir_name: "Helper.app",
+            bundle_name: Some("Framework Helper"),
+            ..AppSpec::default()
+        },
+    );
+    make_app(
+        &root.path().join(".hidden"),
+        &AppSpec {
+            dir_name: "Hidden.app",
+            bundle_name: Some("Hidden"),
+            ..AppSpec::default()
+        },
+    );
+
+    let user = scan_applications(&[ScanRoot::user(root.path())]);
+    let names: Vec<&str> = user.iter().map(|app| app.name.as_str()).collect();
+    assert_eq!(names, vec!["Canon IJ Scan Utility Lite"]);
+
+    // The same tree under a system root keeps the shallow walk.
+    let system = scan_applications(&[ScanRoot::system(root.path())]);
+    assert!(system.is_empty());
+
+    // And whatever the walk lists, Enter may launch.
+    let roots = [root.path().to_path_buf()];
+    for app in &user {
+        assert!(validate_launch_path(&app.path, &roots).is_ok());
+    }
 }
 
 #[test]
