@@ -276,6 +276,68 @@ fn scan_recurses_into_utility_folders_but_not_into_bundles() {
 }
 
 #[test]
+fn user_roots_reach_vendor_folder_trees() {
+    let root = TempDir::new().unwrap();
+    // Canon's layout: two plain folders between the root and the bundle.
+    make_app(
+        &root.path().join("Canon Utilities").join("IJ Scan Utility"),
+        &AppSpec {
+            dir_name: "Canon IJ Scan Utility Lite.app",
+            bundle_name: Some("Canon IJ Scan Utility Lite"),
+            bundle_id: Some("jp.co.canon.ij.scanutility.lite"),
+            ..AppSpec::default()
+        },
+    );
+    make_app(
+        &root.path().join("A").join("B").join("C"),
+        &AppSpec {
+            dir_name: "ThreeDown.app",
+            bundle_name: Some("Three Down"),
+            ..AppSpec::default()
+        },
+    );
+    make_app(
+        &root.path().join("A").join("B").join("C").join("D"),
+        &AppSpec {
+            dir_name: "FourDown.app",
+            bundle_name: Some("Four Down"),
+            ..AppSpec::default()
+        },
+    );
+    // Sealed packages and hidden folders are never walked.
+    make_app(
+        &root.path().join("Vendor").join("Kit.framework"),
+        &AppSpec {
+            dir_name: "Helper.app",
+            bundle_name: Some("Framework Helper"),
+            ..AppSpec::default()
+        },
+    );
+    make_app(
+        &root.path().join(".hidden"),
+        &AppSpec {
+            dir_name: "Hidden.app",
+            bundle_name: Some("Hidden"),
+            ..AppSpec::default()
+        },
+    );
+
+    let user = scan_applications(&[ScanRoot::user(root.path())]);
+    let names: Vec<&str> = user.iter().map(|app| app.name.as_str()).collect();
+    assert_eq!(names, vec!["Canon IJ Scan Utility Lite", "Three Down"]);
+
+    // The same tree under a system root keeps the shallow walk.
+    let system = scan_applications(&[ScanRoot::system(root.path())]);
+    assert!(system.is_empty());
+
+    // And whatever the walk lists, Enter may launch.
+    let roots = [root.path().to_path_buf()];
+    for app in &user {
+        assert!(validate_launch_path(&app.path, &roots).is_ok());
+    }
+}
+
+#[test]
 fn scan_skips_ui_element_and_background_only_agents_in_system_roots() {
     let root = TempDir::new().unwrap();
     make_app(
