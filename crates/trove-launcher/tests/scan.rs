@@ -255,9 +255,20 @@ fn scan_recurses_into_utility_folders_but_not_into_bundles() {
             ..AppSpec::default()
         },
     );
-    // Two plain directories down plus the bundle: past the depth cap.
+    // Two plain directories down plus the bundle — the Canon layout
+    // (`Canon Utilities/IJ Scan Utility/*.app`): past a system root's cap,
+    // inside a user root's.
     make_app(
         &root.path().join("Deep").join("Deeper"),
+        &AppSpec {
+            dir_name: "VendorDeep.app",
+            bundle_name: Some("Vendor Deep"),
+            ..AppSpec::default()
+        },
+    );
+    // Three plain directories down: past every root's cap.
+    make_app(
+        &root.path().join("Deep").join("Deeper").join("Deepest"),
         &AppSpec {
             dir_name: "TooDeep.app",
             bundle_name: Some("Too Deep"),
@@ -266,13 +277,14 @@ fn scan_recurses_into_utility_folders_but_not_into_bundles() {
     );
 
     let catalog = scan_applications(&plain_roots(&[root.path().to_path_buf()]));
-
     let names: Vec<&str> = catalog.iter().map(|app| app.name.as_str()).collect();
-    assert!(names.contains(&"Nested"));
-    assert!(names.contains(&"Outer"));
+    assert_eq!(names, vec!["Nested", "Outer"]);
+
+    let catalog = scan_applications(&[ScanRoot::user(root.path())]);
+    let names: Vec<&str> = catalog.iter().map(|app| app.name.as_str()).collect();
+    assert_eq!(names, vec!["Nested", "Outer", "Vendor Deep"]);
     assert!(!names.contains(&"Stowaway"));
     assert!(!names.contains(&"Too Deep"));
-    assert_eq!(catalog.len(), 2);
 }
 
 #[test]
