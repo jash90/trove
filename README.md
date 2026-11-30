@@ -162,8 +162,11 @@ vanish does the list swap, whole, to the new catalog. Rows never disappear
 mid-refresh, and a freshly installed application shows up in the palette
 that is already open. The scan covers `/Applications`,
 `/System/Applications`, `~/Applications`, `/System/Library/CoreServices`
-and `/Applications/Setapp` when present — two directory levels deep, so
-`/Applications/Utilities` is included. Bundles that mark themselves
+and `/Applications/Setapp` when present. The user folders (`/Applications`,
+`~/Applications`, Setapp) are walked three levels deep, so vendor trees such
+as `Canon Utilities/IJ Scan Utility/…` are found; the `/System` roots stay
+at two levels, which still includes `Utilities`. Hidden folders and sealed
+packages (`.framework`, `.plugin`, …) are never walked. Bundles that mark themselves
 `LSBackgroundOnly` (in either the boolean or the string form plists ship)
 are skipped everywhere: a daemon with no face at all is not an application
 anyone launches by name. Menu-bar agents — bundles marked `LSUIElement` —

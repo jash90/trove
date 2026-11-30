@@ -42,9 +42,10 @@ pub const SCAN_DEPTH: usize = 2;
 /// How deep the scanner descends below a user root. Vendors install whole
 /// folder trees into `/Applications`: Canon puts its tools at
 /// `/Applications/Canon Utilities/IJ Scan Utility/Canon IJ Scan Utility Lite.app`,
-/// two plain folders below the root, and Spotlight lists them. Four levels
-/// (three folders plus the bundle) covers those trees with a level to spare.
-pub const USER_SCAN_DEPTH: usize = 4;
+/// two plain folders below the root, and Spotlight lists them. Three levels
+/// (two folders plus the bundle) reach those trees; a fourth would start
+/// listing vendor helpers such as Adobe Creative Cloud's component agents.
+pub const USER_SCAN_DEPTH: usize = 3;
 
 /// Upper bound on plain directories read below a single root. Deeper walks
 /// in user folders must stay bounded even when someone keeps a large tree of

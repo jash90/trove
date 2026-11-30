@@ -291,14 +291,6 @@ fn user_roots_reach_vendor_folder_trees() {
     make_app(
         &root.path().join("A").join("B").join("C"),
         &AppSpec {
-            dir_name: "ThreeDown.app",
-            bundle_name: Some("Three Down"),
-            ..AppSpec::default()
-        },
-    );
-    make_app(
-        &root.path().join("A").join("B").join("C").join("D"),
-        &AppSpec {
             dir_name: "FourDown.app",
             bundle_name: Some("Four Down"),
             ..AppSpec::default()
@@ -324,7 +316,7 @@ fn user_roots_reach_vendor_folder_trees() {
 
     let user = scan_applications(&[ScanRoot::user(root.path())]);
     let names: Vec<&str> = user.iter().map(|app| app.name.as_str()).collect();
-    assert_eq!(names, vec!["Canon IJ Scan Utility Lite", "Three Down"]);
+    assert_eq!(names, vec!["Canon IJ Scan Utility Lite"]);
 
     // The same tree under a system root keeps the shallow walk.
     let system = scan_applications(&[ScanRoot::system(root.path())]);
